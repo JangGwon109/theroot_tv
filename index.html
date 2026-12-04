@@ -376,8 +376,8 @@ function hms(ms){
   return p2(Math.floor(s/3600))+':'+p2(Math.floor(s%3600/60))+':'+p2(s%60);
 }
 function setText(el,s){if(el.textContent!==s)el.textContent=s;}
-var KIND_LABEL={study:'학습 중',break:'휴식',meal:'식사',checkin:'입실',free:'자율'};
-var KIND_ALIAS={'교시':'study','학습':'study','휴식':'break','식사':'meal','입실':'checkin','자율':'free','자율학습':'free'};
+var KIND_LABEL={study:'학습 중',break:'휴식',meal:'식사',checkin:'입실',free:'자율',silent:'휴식'};
+var KIND_ALIAS={'교시':'study','학습':'study','휴식':'break','식사':'meal','입실':'checkin','자율':'free','자율학습':'free','무음':'silent','무음휴식':'silent','벨없음':'silent'};
 
 function parseSchedule(text){
   var out=[],errs=[];
@@ -391,7 +391,7 @@ function parseSchedule(text){
     if(+m[2]>59||+m[4]>59||e>1440||e<=s){errs.push(n+'번째 줄: 시작이 끝보다 늦거나 시각이 잘못됐습니다.');return;}
     var k=(p[2]||'study').toLowerCase();
     if(KIND_ALIAS[k])k=KIND_ALIAS[k];
-    if(!KIND_LABEL[k]){errs.push(n+'번째 줄: 종류는 교시, 휴식, 식사, 입실, 자율 중 하나여야 합니다.');return;}
+    if(!KIND_LABEL[k]){errs.push(n+'번째 줄: 종류는 교시, 휴식, 식사, 입실, 자율, 무음 중 하나여야 합니다.');return;}
     out.push({s:s,e:e,n:p[1]||'',k:k,m:p[3]||''});
   });
   out.sort(function(a,b){return a.s-b.s;});
@@ -650,7 +650,12 @@ function setVolume(v){
 
 /* ---------- 타종 일정 ---------- */
 function eventsFor(di){
-  var segs=dayInfo(di).segs,by={},list=[];
+  var segs=dayInfo(di).segs,by={},list=[],silent={};
+  segs.forEach(function(g){
+    if(g.k!=='silent')return;
+    silent[di*DAY+g.s*60000]=true;
+    silent[di*DAY+g.e*60000]=true;
+  });
   segs.forEach(function(g){
     if(g.k!=='study')return;
     var te=di*DAY+g.e*60000;
@@ -661,7 +666,7 @@ function eventsFor(di){
     var ts=di*DAY+g.s*60000;
     by[ts]={t:ts,type:'start'};
   });
-  Object.keys(by).forEach(function(k){list.push(by[k]);});
+  Object.keys(by).forEach(function(k){if(!silent[k])list.push(by[k]);});
   list.sort(function(a,b){return a.t-b.t;});
   return list;
 }
