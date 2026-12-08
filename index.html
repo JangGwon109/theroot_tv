@@ -255,7 +255,7 @@ button:focus{outline:3px solid #fff;outline-offset:3px}
       <button class="btn" id="btnReset" type="button">기본값으로 되돌리기</button>
       <button class="btn" id="btnClose" type="button">닫기</button>
     </div>
-    <p class="h" style="margin-top:14px;text-align:right">버전 2026.12.08-2130</p>
+    <p class="h" style="margin-top:14px;text-align:right">버전 2026.12.08-2145</p>
   </div>
 </div>
 
@@ -633,7 +633,7 @@ function setVolume(v){
 var SND={},soundBlocked=false,pending={};
 /* TV(LG NetCast)는 오디오 재생기를 한 번에 하나만 쓸 수 있어서, 재생기 1개를 두고 소리를 갈아 끼움.
    파일은 ① 같은 폴더의 mp3 ② 같은 폴더의 wav ③ 이 페이지 안에 넣어 둔 mp3 순서로 시도하고, 되는 것을 기억함. */
-var AUD=null,audId='',audReady=false,audWaiters=[],GOOD={},FAILAT={};
+var AUD=null,audId='',audReady=false,audWaiters=[],GOOD={},FAILAT={},lastPlayReq=0;
 function srcList(id){
   var c=null;CHIME_FILES.forEach(function(x){if(x.id===id)c=x;});
   var L=[id+'.mp3'];
@@ -698,6 +698,7 @@ function unlockSounds(){
 /* fresh: 재생 직전에 파일을 새로 불러옴 (이 TV는 미리 불러 둔 뒤 멈춰 있던 소리를 다시 못 트는 경우가 있음) */
 function playSound(id,why,fresh,tries){
   var t0=Date.now();
+  lastPlayReq=t0;
   tries=tries||0;
   initSounds();
   if(fresh!==false&&!AUD.paused){try{AUD.pause();}catch(e){}}
@@ -724,6 +725,9 @@ function playSound(id,why,fresh,tries){
 /* 다음 종 소리를 미리 재생기에 올려 둠 (울릴 때 지연 없게) */
 function preloadNext(t,di){
   if(!AUD||!AUD.paused&&!AUD.ended)return;
+  /* 방금 재생 요청이 있었거나 다른 소리를 불러오는 중이면 건드리지 않음 (듣기 버튼 소리를 가로채던 문제 수정) */
+  if(Date.now()-lastPlayReq<15000)return;
+  if(audId&&!audReady)return;
   var evs=eventsFor(di);
   for(var i=0;i<evs.length;i++){
     if(evs[i].t>t){var id=chimeIdFor(evs[i].type);if(audId!==id&&!(Date.now()-(FAILAT[id]||0)<60000))prepare(id);return;}
@@ -1232,7 +1236,7 @@ try{
   hb.onmessage=safeTick;
 }catch(e){diag('보조 타이머 사용 불가 (기본 타이머만 사용)');}
 setInterval(safeTick,200);
-diag('페이지 열림 · 버전 2026.12.08-2130');
+diag('페이지 열림 · 버전 2026.12.08-2145');
 diag('브라우저: '+String(navigator.userAgent).slice(0,160));
 
 /* 화면보호기 등으로 탭이 가려졌다 돌아올 때 소리 엔진이 멈춰 있으면 바로 깨움 */
