@@ -626,7 +626,49 @@ function testChime(type){
 }
 function setVolume(v){
   cfg.volume=v;
-  if(master)master.gain.value=v/100;
+  Object.keys(SND).forEach(function(id){try{SND[id].el.volume=Math.max(0,Math.min(1,v/100));}catch(e){}});
+}
+/* ---------- 소리 재생: TV에서 안정적인 기본 오디오 재생기(<audio>) 사용 ---------- */
+var SND={},soundBlocked=false,pending={};
+function initSounds(){
+  CHIME_FILES.forEach(function(c){
+    if(SND[c.id])return;
+    var a=new Audio(),url;
+    try{url=URL.createObjectURL(new Blob([b64ab(c.b64)],{type:'audio/mpeg'}));}catch(e){url='data:audio/mpeg;base64,'+c.b64;}
+    a.preload='auto';a.src=url;a.volume=Math.max(0,Math.min(1,cfg.volume/100));
+    a.addEventListener('error',function(){diag('소리 파일 오류: '+c.label+' (코드 '+(a.error&&a.error.code)+')');});
+    try{a.load();}catch(e){}
+    SND[c.id]={el:a};
+  });
+}
+/* 버튼을 누른 순간에 재생기를 한 번 깨워 둬야 이후 자동 재생이 허용됨 */
+function unlockSounds(){
+  initSounds();
+  Object.keys(SND).forEach(function(id){
+    var a=SND[id].el;
+    if(!a.paused)return;
+    try{
+      a.muted=true;
+      var p=a.play();
+      if(p&&p.then)p.then(function(){a.pause();try{a.currentTime=0;}catch(e){}a.muted=false;}).catch(function(e){a.muted=false;diag('소리 준비 실패: '+(e&&e.name||e));});
+      else{a.pause();try{a.currentTime=0;}catch(e){}a.muted=false;}
+    }catch(e){a.muted=false;}
+  });
+}
+function playSound(id,why){
+  initSounds();
+  var s=SND[id];
+  if(!s){diag('소리 없음: '+id);return;}
+  var a=s.el,t0=Date.now();
+  try{a.pause();}catch(e){}
+  try{a.currentTime=0;}catch(e){}
+  a.muted=false;a.volume=Math.max(0,Math.min(1,cfg.volume/100));
+  try{
+    var p=a.play();
+    if(p&&p.then)p.then(function(){soundBlocked=false;if(why)diag('울림 '+why+(Date.now()-t0>300?' ('+(Date.now()-t0)+'ms 지연)':''));})
+      .catch(function(e){soundBlocked=true;diag('재생 실패 '+(why||id)+': '+(e&&e.name||e));});
+    else if(why)diag('울림 '+why);
+  }catch(e){soundBlocked=true;diag('재생 실패 '+(why||id)+': '+(e&&e.message));}
 }
 
 /* ---------- 타종 일정 ---------- */
@@ -662,54 +704,29 @@ function fmtSec(sec){
 function mmss(sec){sec=Math.max(0,Math.floor(sec));return p2(Math.floor(sec/60))+':'+p2(sec%60);}
 function listenActive(){return false;}
 
-var LOOKAHEAD=90000,LATE_OK=60000,queued={};
-function cancelQueued(k){var q=queued[k];if(!q)return;try{if(q.src&&q.src.stop)q.src.stop();}catch(e){}delete queued[k];delete sched[k];}
+var LATE_OK=60000;
 function resetQueue(){
   var now=nowShifted();
-  Object.keys(queued).forEach(function(k){if(queued[k].t>now+300)cancelQueued(k);else delete queued[k];});
+  Object.keys(pending).forEach(function(k){clearTimeout(pending[k].h);if(pending[k].t>now+50)delete sched[k];delete pending[k];});
 }
-function checkDrift(t){
-  var anchor=ctx.currentTime-t/1000;
-  Object.keys(queued).forEach(function(k){
-    var q=queued[k];
-    if(q.t<=t-5000){delete queued[k];return;}
-    if(q.t<=t+300||q.src&&q.src.html)return;
-    if(q.ctx!==ctx||Math.abs(anchor-q.anchor)>0.5){
-      if(!q.logged)diag('다시 예약 '+clockOf(q.t)+' ('+(q.ctx!==ctx?'소리 장치 재시작':'시계 어긋남')+')');
-      cancelQueued(k);
-    }
-  });
+function fireAt(key,t,id,label,delay){
+  pending[key]={t:t,h:setTimeout(function(){delete pending[key];playSound(id,label);},delay)};
 }
 function schedule(t,di){
   if(!started||muted(di))return;
-  if(!ctx)return;
-  if(ctx.state!=='running'){
-    if(ctxStateLogged!==ctx.state){ctxStateLogged=ctx.state;diag('소리 장치 멈춤 ('+ctx.state+')');}
-    try{var rp=ctx.resume();if(rp&&rp.catch)rp.catch(function(){});}catch(e){}
-    if(Date.now()-lastCtxOk>4000&&!document.hidden&&Date.now()-lastRecreate>60000)recreateAudio();
-    return;
-  }
-  if(ctxStateLogged!=='running'){if(ctxStateLogged)diag('소리 장치 다시 켜짐');ctxStateLogged='running';}
-  lastCtxOk=Date.now();
-  checkDrift(t);
-  var evs=eventsFor(di),dtype=info.type;
+  var evs=eventsFor(di);
   for(var i=0;i<evs.length;i++){
     var ev=evs[i],dt=ev.t-t,key=ev.t+ev.type;
-    if(sched[key]||dt>LOOKAHEAD)continue;
-    var cid=chimeIdFor(ev.type,dtype);
-    if(!CHIME_BUF[cid]&&dt>3000){decodeOne(cid);continue;}
-    if(ev.t<startedAt-1500){sched[key]=1;continue;}
+    if(sched[key]||dt>1500)continue;
+    sched[key]=1;
+    if(ev.t<startedAt-1500)continue;
+    var label=clockOf(ev.t)+' '+typeName(ev.type),id=chimeIdFor(ev.type);
     if(dt<-LATE_OK){
-      sched[key]=1;
-      if(dt>-LATE_OK-600000)diag('놓침 '+clockOf(ev.t)+' '+typeName(ev.type)+' (그 시각에 프로그램이 멈춰 있었음)');
+      if(dt>-LATE_OK-600000)diag('놓침 '+label+' (그 시각에 프로그램이 멈춰 있었음)');
       continue;
     }
-    sched[key]=1;
-    var src=null;
-    try{src=chime(ev.type,ctx.currentTime+Math.max(dt,0)/1000+0.02,dtype);}catch(e){diag('재생 오류: '+(e&&e.message));}
-    queued[key]={t:ev.t,src:src,ctx:ctx,anchor:ctx.currentTime-t/1000,logged:false};
-    if(dt<-1500)diag('늦게 울림 '+clockOf(ev.t)+' '+typeName(ev.type)+' ('+Math.round(-dt/1000)+'초 늦음)');
-    else diag('예약 '+clockOf(ev.t)+' '+typeName(ev.type)+(src?(src.html?' · 파일 재생기로':''):' · 재생 실패'));
+    if(dt>20)fireAt(key,ev.t,id,label,dt);
+    else playSound(id,label+(dt<-1500?' ('+Math.round(-dt/1000)+'초 늦음)':''));
   }
 }
 
@@ -767,7 +784,7 @@ function nextChimeText(t,di){
 function tick(){
   var t=nowShifted(),di=Math.floor(t/DAY),ms=t-di*DAY;
   if(di!==curDay){
-    curDay=di;info=dayInfo(di);resetQueue();lastIdx=-9;if(ctx)decodeChimes();
+    curDay=di;info=dayInfo(di);resetQueue();lastIdx=-9;
     setText($('date'),info.date);setText($('badge'),info.badge);
     buildRows();
   }
@@ -811,8 +828,7 @@ function tick(){
   var s;
   if(!started)s='소리 꺼짐 · 시작 버튼을 눌러 주세요';
   else if(muted(di))s='오늘 타종 끄기 상태';
-  else if(!ctx)s='이 브라우저는 소리를 지원하지 않습니다';
-  else if(ctx.state!=='running')s='소리 대기 중 · 화면을 한 번 눌러 주세요';
+  else if(soundBlocked)s='소리 막힘 · 화면을 한 번 눌러 주세요';
   else s='타종 켜짐 · '+nextChimeText(t,di);
   if(started&&REMOTE.err)s='설정 오류: '+REMOTE.err;
   setText($('snd'),s);
@@ -860,26 +876,16 @@ function openSheetSetup(){$('sheetSetup').className='on';$('sheetInput').value=g
 function closeSheetSetup(){$('sheetSetup').className='';}
 function doStart(auto){
   if(started)return;
-  ensureAudio();
-  if(ctx){try{var rp=ctx.resume();if(rp&&rp.catch)rp.catch(function(){});}catch(e){}decodeChimes(refreshCfgIfOpen);}
+  unlockSounds();
   started=true;startedAt=nowShifted();
-  diag(auto?'자동 시작 (버튼 없이 소리 허용됨)':'시작 버튼 눌림');
+  diag('시작 버튼 눌림');
   $('start').style.display='none';
-  if(!auto)goFull();
+  goFull();
   keepAwake();
   tick();
   if(!getSheetUrl())openSheetSetup();
 }
 $('btnStart').addEventListener('click',function(){doStart(false);});
-function tryAutoStart(){
-  if(started)return;
-  try{
-    ensureAudio();
-    if(!ctx)return;
-    var rp=ctx.resume();if(rp&&rp.catch)rp.catch(function(){});
-  }catch(e){return;}
-  setTimeout(function(){if(!started&&ctx&&ctx.state==='running')doStart(true);},800);
-}
 $('sheetBtn').addEventListener('click',function(){
   var v=normalizeSheetInput($('sheetInput').value);
   if(!v){$('sheetMsg').textContent='구글 시트 공유 링크가 맞는지 확인해 주세요.';return;}
@@ -904,7 +910,7 @@ $('sheetRefresh2').addEventListener('click',function(){
   pullRemote();
 });
 document.addEventListener('visibilitychange',function(){if(!document.hidden&&started&&!wl)keepAwake();});
-document.addEventListener('click',function(){if(started&&ctx&&ctx.state!=='running'){try{ctx.resume();}catch(e){}}});
+document.addEventListener('click',function(){if(started)unlockSounds();});
 
 /* ---------- 설정 창 ---------- */
 var resetArmed=false,resetTimer=null;
@@ -968,8 +974,8 @@ $('sMute').addEventListener('change',function(){
   var di=Math.floor(nowShifted()/DAY);
   if(this.checked)lsSet('theroot.bell.mute',String(di));else lsDel('theroot.bell.mute');
 });
-$('btnTestStart').addEventListener('click',function(){previewSound('chime7','start');});
-$('btnTestEnd').addEventListener('click',function(){previewSound('chime6','end');});
+$('btnTestStart').addEventListener('click',function(e){e.stopPropagation();playSound('chime7','시작종 듣기');});
+$('btnTestEnd').addEventListener('click',function(e){e.stopPropagation();playSound('chime6','종료종 듣기');});
 $('offMinus').addEventListener('click',function(){cfg.offsetMs-=1000;saveCfg();showOff();});
 $('offPlus').addEventListener('click',function(){cfg.offsetMs+=1000;saveCfg();showOff();});
 $('offReset').addEventListener('click',function(){cfg.offsetMs=0;saveCfg();showOff();});
@@ -1167,7 +1173,7 @@ try{
 }catch(e){diag('보조 타이머 사용 불가 (기본 타이머만 사용)');}
 setInterval(safeTick,200);
 diag('페이지 열림');
-tryAutoStart();
+diag('브라우저: '+String(navigator.userAgent).slice(0,160));
 
 /* 화면보호기 등으로 탭이 가려졌다 돌아올 때 소리 엔진이 멈춰 있으면 바로 깨움 */
 document.addEventListener('visibilitychange',function(){
