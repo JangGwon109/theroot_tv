@@ -639,7 +639,7 @@ function srcList(id){
   if(c)L.push('data:audio/mpeg;base64,'+c.b64);
   return L;
 }
-function srcName(u){return u.indexOf('data:')===0?'내장 mp3':u;}
+function srcName(u){u=String(u||'');return u.indexOf('data:')===0?'내장 mp3':u.split('?')[0].split('/').pop();}
 function initSounds(){
   if(AUD)return;
   AUD=document.createElement('audio');
@@ -647,9 +647,9 @@ function initSounds(){
   AUD.style.display='none';
   document.body.appendChild(AUD);
 }
-function prepare(id,cb){
+function prepare(id,cb,fresh){
   initSounds();
-  if(audId===id&&audReady){if(cb)cb(true);return;}
+  if(audId===id&&audReady&&!fresh){if(cb)cb(true);return;}
   if(audId===id&&!audReady){if(cb)audWaiters.push(cb);return;}
   if(!AUD.paused&&!AUD.ended){if(cb)cb(false);return;}
   audId=id;audReady=false;audWaiters=cb?[cb]:[];
@@ -691,10 +691,19 @@ function unlockSounds(){
     else setTimeout(function(){try{AUD.pause();AUD.currentTime=0;}catch(e){}AUD.muted=false;},50);
   }catch(e){AUD.muted=false;}
 }
-function playSound(id,why){
+/* fresh: 재생 직전에 파일을 새로 불러옴 (이 TV는 미리 불러 둔 뒤 멈춰 있던 소리를 다시 못 트는 경우가 있음) */
+function playSound(id,why,fresh,tries){
   var t0=Date.now();
+  tries=tries||0;
   initSounds();
-  if(audId!==id&&!AUD.paused){try{AUD.pause();}catch(e){}}
+  if(fresh!==false&&!AUD.paused){try{AUD.pause();}catch(e){}}
+  else if(audId!==id&&!AUD.paused){try{AUD.pause();}catch(e){}}
+  function retry(reason){
+    var n=srcList(id).length,cur=GOOD[id]||0;
+    diag('재생 실패 '+(why||id)+': '+reason+(tries+1<n?' → 다른 형식으로 다시 시도':''));
+    if(tries+1<n){GOOD[id]=(cur+1)%n;audReady=false;playSound(id,why,true,tries+1);}
+    else soundBlocked=true;
+  }
   prepare(id,function(ok){
     if(!ok){soundBlocked=true;diag('재생 실패 '+(why||id)+': 소리 파일 없음');return;}
     try{AUD.currentTime=0;}catch(e){}
@@ -702,11 +711,11 @@ function playSound(id,why){
     try{
       var p=AUD.play();
       var lag=function(){var d=Date.now()-t0;return d>400?' ('+d+'ms 지연)':'';};
-      if(p&&p.then)p.then(function(){soundBlocked=false;if(why)diag('울림 '+why+lag());})
-        .catch(function(e){soundBlocked=true;diag('재생 실패 '+(why||id)+': '+(e&&e.name||e));});
-      else{soundBlocked=false;if(why)diag('울림 '+why+lag());}
-    }catch(e){soundBlocked=true;diag('재생 실패 '+(why||id)+': '+(e&&e.message));}
-  });
+      if(p&&p.then)p.then(function(){soundBlocked=false;if(why)diag('울림 '+why+lag()+' ['+srcName(AUD.currentSrc||AUD.src)+']');})
+        .catch(function(e){retry(e&&e.name||String(e));});
+      else{soundBlocked=false;if(why)diag('울림 '+why+lag()+' ['+srcName(AUD.currentSrc||AUD.src)+']');}
+    }catch(e){retry(e&&e.message);}
+  },fresh!==false);
 }
 /* 다음 종 소리를 미리 재생기에 올려 둠 (울릴 때 지연 없게) */
 function preloadNext(t,di){
@@ -755,7 +764,8 @@ function resetQueue(){
   Object.keys(pending).forEach(function(k){clearTimeout(pending[k].h);if(pending[k].t>now+50)delete sched[k];delete pending[k];});
 }
 function fireAt(key,t,id,label,delay){
-  pending[key]={t:t,h:setTimeout(function(){delete pending[key];playSound(id,label);},delay)};
+  prepare(id,null,true);
+  pending[key]={t:t,h:setTimeout(function(){delete pending[key];playSound(id,label,false);},delay)};
 }
 function schedule(t,di){
   if(!started||muted(di))return;
