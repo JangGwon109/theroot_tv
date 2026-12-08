@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ko" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<title>소리 파일 진단</title>
+<style>
+  body{background:#111;color:#eee;font-family:sans-serif;font-size:22px;margin:24px}
+  h1{font-size:30px;margin:0 0 6px}
+  .h{color:#999;font-size:18px;margin-bottom:14px}
+  table{border-collapse:collapse;width:100%;margin-bottom:14px}
+  td,th{border:1px solid #444;padding:6px 10px;text-align:left;vertical-align:top}
+  th{background:#222}
+  button{font-size:22px;padding:6px 16px;margin:2px;background:#333;color:#fff;border:1px solid #666;border-radius:6px}
+  button:focus{outline:3px solid #6af}
+  .ok{color:#7d7}.bad{color:#f77}.mid{color:#fd6}
+  #log{background:#000;border:1px solid #444;padding:10px;font-family:monospace;font-size:18px;white-space:pre-wrap;max-height:330px;overflow:auto}
+</style>
+</head>
+<body>
+<h1>소리 파일 진단</h1>
+<div class="h">이 화면 전체를 사진으로 찍어 보내 주세요. "재생"을 누를 때마다 아래 기록이 늘어납니다.</div>
+<div id="ua" class="h"></div>
+<table>
+  <thead><tr><th>파일</th><th>TV가 파일을 받았나</th><th>재생 시험</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<div id="log"></div>
+<script>
+var FILES=['chime6.mp3','chime7.mp3','chime7_mono.mp3','chime7_96k.mp3','chime6.wav','chime7.wav'];
+var logEl=document.getElementById('log');
+function t(){var d=new Date();function p(n){return (n<10?'0':'')+n;}return p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());}
+function log(m,c){var s=document.createElement('div');if(c)s.className=c;s.textContent=t()+'  '+m;logEl.insertBefore(s,logEl.firstChild);}
+document.getElementById('ua').textContent='브라우저: '+navigator.userAgent+'  ·  mp3 지원: '+(document.createElement('audio').canPlayType('audio/mpeg')||'없음')+'  ·  wav 지원: '+(document.createElement('audio').canPlayType('audio/wav')||'없음');
+
+/* 재생기는 하나만 사용 (이 TV는 동시에 하나만 됨) */
+var A=document.createElement('audio');A.preload='auto';document.body.appendChild(A);
+var cur='';
+['loadstart','loadedmetadata','canplay','playing','ended','stalled','abort','emptied'].forEach(function(ev){
+  A.addEventListener(ev,function(){if(cur)log(cur+' → '+ev+(ev==='loadedmetadata'?' (길이 '+(Math.round(A.duration*10)/10)+'초)':''),ev==='playing'?'ok':'');});
+});
+A.addEventListener('error',function(){if(cur)log(cur+' → 오류 코드 '+(A.error&&A.error.code)+' (1=중단 2=네트워크 3=해석 불가 4=형식 지원 안 함)','bad');});
+
+function play(f){
+  try{A.pause();}catch(e){}
+  cur=f;
+  log(f+' 재생 시도');
+  A.src=f+'?t='+Date.now();
+  try{A.load();}catch(e){}
+  try{
+    var p=A.play();
+    if(p&&p.then)p.then(function(){log(f+' → 재생 명령 성공','ok');},function(e){log(f+' → 재생 명령 실패: '+(e&&e.name||e),'bad');});
+  }catch(e){log(f+' → 재생 명령 오류: '+e.message,'bad');}
+}
+
+var tb=document.getElementById('rows');
+FILES.forEach(function(f){
+  var tr=document.createElement('tr');
+  var a=document.createElement('td');a.textContent=f;
+  var b=document.createElement('td');b.textContent='확인 중…';b.className='mid';
+  var c=document.createElement('td');
+  var btn=document.createElement('button');btn.textContent='재생';btn.onclick=function(){play(f);};
+  c.appendChild(btn);
+  tr.appendChild(a);tr.appendChild(b);tr.appendChild(c);tb.appendChild(tr);
+  /* 파일이 서버에서 제대로 오는지(있는지, 크기) 확인 */
+  try{
+    var x=new XMLHttpRequest();
+    x.open('GET',f+'?t='+Date.now(),true);
+    x.responseType='arraybuffer';
+    x.onload=function(){
+      var n=x.response?x.response.byteLength:0;
+      var head='';
+      try{var u=new Uint8Array(x.response,0,Math.min(4,n));for(var i=0;i<u.length;i++){head+=(u[i]<16?'0':'')+u[i].toString(16);}}catch(e){}
+      b.textContent='응답 '+x.status+' · '+n.toLocaleString()+' 바이트 · '+(x.getResponseHeader('Content-Type')||'형식 정보 없음')+' · 시작 '+head;
+      b.className=(x.status===200&&n>1000)?'ok':'bad';
+    };
+    x.onerror=function(){b.textContent='받기 실패 (네트워크 오류)';b.className='bad';};
+    x.send();
+  }catch(e){b.textContent='확인 불가: '+e.message;b.className='bad';}
+});
+</script>
+</body>
+</html>
